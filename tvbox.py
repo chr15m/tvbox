@@ -7,6 +7,7 @@ import hashlib
 import logging
 import os
 import queue
+import random
 import shutil
 import sys
 import time
@@ -34,7 +35,12 @@ def kill_existing_processes():
 
 def check_dependencies():
     """Checks for required system dependencies."""
-    dependencies = {"vlc": "vlc", "cec-client": "cec-utils"}
+    dependencies = {
+        "vlc": "vlc",
+        "cec-client": "cec-utils",
+        "xdotool": "xdotool",
+        "xdpyinfo": "x11-utils",
+    }
     missing_packages = []
 
     for cmd, package in dependencies.items():
@@ -170,13 +176,54 @@ def vlc_listener(vlc_stdout):
             logging.info("VLC: %s", line)
 
 
+def get_screen_resolution():
+    """Gets screen resolution using xdpyinfo."""
+    try:
+        env = os.environ.copy()
+        env["DISPLAY"] = ":0"
+        result = subprocess.run(
+            ["xdpyinfo"], env=env, check=True, capture_output=True, text=True
+        )
+        for line in result.stdout.splitlines():
+            if "dimensions:" in line.strip():
+                return line.strip().split()[1]  # e.g., 1920x1080
+    except (subprocess.CalledProcessError, FileNotFoundError, IndexError):
+        logging.warning("Could not get screen resolution. Falling back to 1920x1080.")
+    return "1920x1080"
+
+
+def show_vlc_osd():
+    """Briefly shows the VLC OSD by moving the mouse to the center of the screen."""
+    logging.info("Showing VLC OSD by moving mouse.")
+    try:
+        resolution = get_screen_resolution()
+        width, height = map(int, resolution.split("x"))
+        center_x, center_y = width // 2, height // 2
+        rand_x = center_x + random.randint(-50, 50)
+        rand_y = center_y + random.randint(-50, 50)
+
+        env = os.environ.copy()
+        env["DISPLAY"] = ":0"
+        subprocess.run(
+            ["xdotool", "mousemove", str(rand_x), str(rand_y)],
+            env=env,
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except (subprocess.CalledProcessError, FileNotFoundError, ValueError) as e:
+        logging.warning("Could not show VLC OSD using xdotool: %s", e)
+
+
 def handle_button_press(button, vlc_proc, playlist):
     """Sends a command to VLC based on the button pressed."""
     logging.info("Handling button press: %s", button)
     command = None
     if button in ("right", "fast forward"):
+        show_vlc_osd()
         command = "seek +10\n"
     elif button in ("left", "rewind"):
+        show_vlc_osd()
         command = "seek -10\n"
     elif button in ("down", "channel down"):
         command = "next\nplay\n"

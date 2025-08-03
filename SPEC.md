@@ -100,3 +100,4 @@ What we ultimately want:
 - [ ] Ensure desktop autostart will restart the script after a delay of 10s
 - [ ] At startup check if we have focus already and start playing
 - [ ] If there is a tvbox instance already running when we do --serve, kill it
+- [ ] Make the 'exit' button shut the script down and restart itself.
