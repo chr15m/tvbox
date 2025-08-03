@@ -8,6 +8,8 @@ import shutil
 import sys
 import time
 from pathlib import Path
+import subprocess
+import threading
 
 
 def check_dependencies():
@@ -72,6 +74,62 @@ Comment=Autostart TV show player for Raspberry Pi
     print("The script will now run automatically the next time you log in.")
 
 
+CEC_STATE = {
+    "our_physical_addr": None,
+    "is_active_source": None,
+    "tv_power_status": "on",  # Assume TV is on initially
+}
+
+
+def _update_cec_state(key, value):
+    """Updates CEC state and prints a message if it changed."""
+    if CEC_STATE.get(key) != value:
+        print(f"CEC state change: {key} = {value}", flush=True)
+        CEC_STATE[key] = value
+
+
+def cec_listener():
+    """Listens for CEC events from cec-client and updates the global state."""
+    # We don't use cec-client's exit code, so we can pipe stderr to stdout
+    proc = subprocess.Popen(
+        ["cec-client", "-o", "tvbox", "-t", "p"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,  # Line buffered
+    )
+
+    for line in iter(proc.stdout.readline, ""):
+        line = line.strip().lower()
+
+        if "physical address changed" in line and " to " in line:
+            try:
+                addr = line.split(" to ")[-1].split(" ")[0]
+                _update_cec_state("our_physical_addr", addr)
+            except IndexError:
+                pass  # Ignore malformed lines
+
+        elif "source activated" in line and "playback" in line:
+            _update_cec_state("is_active_source", True)
+        elif "source deactivated" in line and "playback" in line:
+            _update_cec_state("is_active_source", False)
+        elif "making tv" in line and "the active source" in line:
+            _update_cec_state("is_active_source", False)
+        elif "power status changed" in line and "to 'standby'" in line:
+            _update_cec_state("tv_power_status", "standby")
+        elif "power status changed" in line and "to 'on'" in line:
+            _update_cec_state("tv_power_status", "on")
+
+        # This is a bit more specific and reliable
+        if CEC_STATE["our_physical_addr"]:
+            path_str = (
+                "sets stream path to physical address "
+                f"{CEC_STATE['our_physical_addr']}"
+            )
+            if path_str in line:
+                _update_cec_state("is_active_source", True)
+
+
 def serve():
     """Runs the main service loop."""
     media_dirs = [Path.home() / "Videos"]
@@ -89,10 +147,14 @@ def serve():
         print(f"  - {f}")
 
     print("\nStarting TV player service. Press Ctrl+C to stop.")
+
+    cec_thread = threading.Thread(target=cec_listener, daemon=True)
+    cec_thread.start()
+
     try:
         while True:
             # Main loop will go here
-            time.sleep(3600)
+            time.sleep(1)
     except KeyboardInterrupt:
         print("\nTV player service stopped.")
 
@@ -116,7 +178,7 @@ def main():
 
     args = parser.parse_args()
 
-    if args.init:
+    if args.install:
         install()
     elif args.serve:
         serve()

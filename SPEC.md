@@ -87,6 +87,7 @@ What we ultimately want:
 - [x] Configured to run at boot as the `pi` user when X is started or @reboot in cron.
 - [x] Check dependencies and warn user if not installed.
 - [x] Reads pre-configured media dirs and gets a list of all media (mp4, mkv, etc.) files recursively.
+- [x] Listens for CEC events to detect TV power and input source changes.
 - [ ] Updates that list if the folders are modified.
 - [ ] The script should use VLC for fullscreen playback of shows.
 - [ ] When the pi gets focus from the TV then it should pick a random show and play it.
