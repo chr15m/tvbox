@@ -46,7 +46,7 @@ def check_dependencies():
     if missing_packages:
         logging.error("Error: Missing required system dependencies.")
         logging.error("Please install them using your package manager.")
-        logging.error(f"e.g., sudo apt install {' '.join(missing_packages)}")
+        logging.error("e.g., sudo apt install %s", ' '.join(missing_packages))
         sys.exit(1)
 
 
@@ -58,7 +58,7 @@ def get_media_files(media_dirs):
     media_files = []
     for media_dir in media_dirs:
         if not media_dir.is_dir():
-            logging.warning(f"Media directory not found: {media_dir}")
+            logging.warning("Media directory not found: %s", media_dir)
             continue
         for path in media_dir.rglob("*"):
             if path.is_file() and path.suffix.lower() in VIDEO_EXTENSIONS:
@@ -89,7 +89,7 @@ Comment=Autostart TV show player for Raspberry Pi
     with open(desktop_file_path, "w", encoding="utf-8") as f:
         f.write(desktop_file_content)
 
-    logging.info(f"Successfully installed. Autostart file created at: {desktop_file_path}")
+    logging.info("Successfully installed. Autostart file created at: %s", desktop_file_path)
     logging.info("The script will now run automatically the next time you log in.")
 
 
@@ -103,7 +103,7 @@ CEC_STATE = {
 def _update_cec_state(key, value):
     """Updates CEC state and prints a message if it changed."""
     if CEC_STATE.get(key) != value:
-        logging.info(f"CEC state change: {key} = {value}")
+        logging.info("CEC state change: %s = %s", key, value)
         CEC_STATE[key] = value
 
 
@@ -113,7 +113,7 @@ def cec_listener(cec_stdout):
         line = line.strip().lower()
         if not line:
             continue
-        logging.info(f"CEC event: {line}")
+        logging.info("CEC event: %s", line)
 
         if "physical address changed" in line and " to " in line:
             try:
@@ -147,7 +147,7 @@ def serve():
     """Runs the main service loop."""
     kill_existing_processes()
     media_dirs = [Path.home() / "Videos"]
-    logging.info(f"Scanning for media files in: {[str(d) for d in media_dirs]}")
+    logging.info("Scanning for media files in: %s", [str(d) for d in media_dirs])
 
     media_files = get_media_files(media_dirs)
     if not media_files:
@@ -158,14 +158,14 @@ def serve():
 
     logging.info("Found media files (randomly sorted):")
     for f in playlist:
-        logging.info(f"  - {f}")
+        logging.info("  - %s", f)
 
     logging.info("Starting TV player service. Press Ctrl+C to stop.")
 
     cec_proc = None
     vlc_proc = None
     try:
-        cec_proc = subprocess.Popen(
+        cec_proc = subprocess.Popen(  # pylint: disable=consider-using-with
             ["cec-client", "-o", "tvbox", "-t", "p"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -189,8 +189,8 @@ def serve():
 
         vlc_env = os.environ.copy()
         vlc_env["DISPLAY"] = ":0"
-        logging.info(f"Starting VLC with command: {' '.join(vlc_command)}")
-        vlc_proc = subprocess.Popen(
+        logging.info("Starting VLC with command: %s", " ".join(vlc_command))
+        vlc_proc = subprocess.Popen(  # pylint: disable=consider-using-with
             vlc_command,
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
