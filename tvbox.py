@@ -4,6 +4,7 @@
 
 import argparse
 import hashlib
+import os
 import shutil
 import sys
 import time
@@ -151,12 +152,59 @@ def serve():
     cec_thread = threading.Thread(target=cec_listener, daemon=True)
     cec_thread.start()
 
+    vlc_proc = None
     try:
+        vlc_command = [
+            "vlc",
+            "--fullscreen",
+            "--no-video-title-show",
+            "--loop",
+            "--extraintf",
+            "rc",
+        ] + [str(p) for p in playlist]
+
+        vlc_env = os.environ.copy()
+        vlc_env["DISPLAY"] = ":0"
+        vlc_proc = subprocess.Popen(
+            vlc_command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=vlc_env,
+        )
+
+        # Give VLC a moment to start and then pause it immediately.
+        time.sleep(2)
+        print("Pausing VLC initially.")
+        vlc_proc.stdin.write(b"pause\n")
+        vlc_proc.stdin.flush()
+
+        was_active = False
         while True:
-            # Main loop will go here
-            time.sleep(1)
+            is_active = (
+                CEC_STATE["is_active_source"]
+                and CEC_STATE["tv_power_status"] == "on"
+            )
+
+            if is_active and not was_active:
+                print("TV became active, resuming playback.")
+                vlc_proc.stdin.write(b"play\n")
+                vlc_proc.stdin.flush()
+            elif not is_active and was_active:
+                print("TV became inactive, pausing playback.")
+                vlc_proc.stdin.write(b"pause\n")
+                vlc_proc.stdin.flush()
+
+            was_active = is_active
+            time.sleep(0.2)
+
     except KeyboardInterrupt:
         print("\nTV player service stopped.")
+    finally:
+        if vlc_proc:
+            print("Terminating VLC.")
+            vlc_proc.terminate()
+            vlc_proc.wait()
 
 
 def main():

@@ -89,9 +89,9 @@ What we ultimately want:
 - [x] Reads pre-configured media dirs and gets a list of all media (mp4, mkv, etc.) files recursively.
 - [x] Listens for CEC events to detect TV power and input source changes.
 - [ ] Updates that list if the folders are modified.
-- [ ] The script should use VLC for fullscreen playback of shows.
-- [ ] When the pi gets focus from the TV then it should pick a random show and play it.
-- [ ] If the pi loses focus it should pause the playback.
+- [x] The script should use VLC for fullscreen playback of shows.
+- [x] When the pi gets focus from the TV then it should pick a random show and play it.
+- [x] If the pi loses focus it should pause the playback.
 - [ ] If the user clicks 'forward' or 'backward' on the remote it should instruct vlc to jump 10s in the right direction.
 - [ ] If they press up/down it should jump to the next/previous random show.
 - [ ] If they press 'ok'/select it should pause.
