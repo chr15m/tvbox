@@ -92,6 +92,11 @@ What we ultimately want:
 - [x] The script should use VLC for fullscreen playback of shows.
 - [x] When the pi gets focus from the TV then it should pick a random show and play it.
 - [x] If the pi loses focus it should pause the playback.
-- [ ] If the user clicks 'forward' or 'backward' on the remote it should instruct vlc to jump 10s in the right direction.
-- [ ] If they press up/down it should jump to the next/previous random show.
-- [ ] If they press 'ok'/select it should pause.
+- [x] If the user clicks 'forward' or 'backward' on the remote it should instruct vlc to jump 10s in the right direction.
+- [x] If they press up/down it should jump to the next/previous random show.
+- [x] If they press 'ok'/select it should pause.
+- [ ] Store and load the playback position (file hash) in ~/.tvbox.json between runs
+- [ ] If either of the subprocesses die, exit the script
+- [ ] Ensure desktop autostart will restart the script after a delay of 10s
+- [ ] At startup check if we have focus already and start playing
+- [ ] If there is a tvbox instance already running when we do --serve, kill it

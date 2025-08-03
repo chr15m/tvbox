@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import logging
 import os
+import queue
 import shutil
 import sys
 import time
@@ -98,6 +99,11 @@ CEC_STATE = {
     "is_active_source": None,
     "tv_power_status": "on",  # Assume TV is on initially
 }
+VLC_STATE = {
+    "playback": "stopped",
+    "playlist_index": 0,
+}  # stopped, playing, user_paused, system_paused
+CEC_EVENTS = queue.Queue()
 
 
 def _update_cec_state(key, value):
@@ -122,6 +128,13 @@ def cec_listener(cec_stdout):
             except IndexError:
                 pass  # Ignore malformed lines
 
+        elif "key pressed:" in line:
+            try:
+                button = line.split("key pressed: ")[1].split(" (")[0].strip()
+                CEC_EVENTS.put(button)
+            except IndexError:
+                pass  # Ignore malformed lines
+
         elif "source activated" in line and "playback" in line:
             _update_cec_state("is_active_source", True)
         elif "source deactivated" in line and "playback" in line:
@@ -141,6 +154,45 @@ def cec_listener(cec_stdout):
             )
             if path_str in line:
                 _update_cec_state("is_active_source", True)
+
+
+def handle_button_press(button, vlc_proc, playlist):
+    """Sends a command to VLC based on the button pressed."""
+    logging.info("Handling button press: %s", button)
+    command = None
+    if button in ("right", "fast forward"):
+        command = b"seek +10\n"
+    elif button in ("left", "rewind"):
+        command = b"seek -10\n"
+    elif button in ("up", "channel up"):
+        command = b"next\n"
+        VLC_STATE["playback"] = "playing"
+        VLC_STATE["playlist_index"] = (VLC_STATE["playlist_index"] + 1) % len(playlist)
+        logging.info(
+            "Playing next media: %s", playlist[VLC_STATE["playlist_index"]].name
+        )
+    elif button in ("down", "channel down"):
+        command = b"prev\n"
+        VLC_STATE["playback"] = "playing"
+        VLC_STATE["playlist_index"] = (
+            VLC_STATE["playlist_index"] - 1 + len(playlist)
+        ) % len(playlist)
+        logging.info(
+            "Playing previous media: %s",
+            playlist[VLC_STATE["playlist_index"]].name,
+        )
+    elif button in ("select", "ok"):
+        if VLC_STATE["playback"] == "playing":
+            VLC_STATE["playback"] = "user_paused"
+            command = b"pause\n"
+        elif VLC_STATE["playback"] == "user_paused":
+            VLC_STATE["playback"] = "playing"
+            command = b"play\n"
+
+    if command:
+        logging.info("Sending VLC command: %s", command.strip().decode())
+        vlc_proc.stdin.write(command)
+        vlc_proc.stdin.flush()
 
 
 def serve():
@@ -198,6 +250,8 @@ def serve():
             env=vlc_env,
         )
 
+        VLC_STATE["playback"] = "stopped"
+        VLC_STATE["playlist_index"] = 0
         was_active = False
         while True:
             is_active = (
@@ -206,15 +260,34 @@ def serve():
             )
 
             if is_active and not was_active:
-                logging.info("TV became active, resuming playback.")
-                vlc_proc.stdin.write(b"play\n")
-                vlc_proc.stdin.flush()
+                if VLC_STATE["playback"] == "stopped":
+                    logging.info("TV became active, starting playback.")
+                    logging.info(
+                        "Playing media: %s",
+                        playlist[VLC_STATE["playlist_index"]].name,
+                    )
+                    vlc_proc.stdin.write(b"play\n")
+                    vlc_proc.stdin.flush()
+                    VLC_STATE["playback"] = "playing"
+                elif VLC_STATE["playback"] == "system_paused":
+                    logging.info("TV became active, resuming playback.")
+                    vlc_proc.stdin.write(b"pause\n")
+                    vlc_proc.stdin.flush()
+                    VLC_STATE["playback"] = "playing"
             elif not is_active and was_active:
-                logging.info("TV became inactive, pausing playback.")
-                vlc_proc.stdin.write(b"pause\n")
-                vlc_proc.stdin.flush()
+                if VLC_STATE["playback"] == "playing":
+                    logging.info("TV became inactive, pausing playback.")
+                    vlc_proc.stdin.write(b"pause\n")
+                    vlc_proc.stdin.flush()
+                    VLC_STATE["playback"] = "system_paused"
 
             was_active = is_active
+
+            while not CEC_EVENTS.empty():
+                button = CEC_EVENTS.get()
+                if is_active:
+                    handle_button_press(button, vlc_proc, playlist)
+
             time.sleep(0.2)
 
     except KeyboardInterrupt:
