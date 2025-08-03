@@ -118,6 +118,49 @@ def _update_cec_state(key, value):
         CEC_STATE[key] = value
 
 
+def _parse_cec_address(line):
+    """Parse a physical address change from a CEC event line."""
+    if "physical address changed" in line and " to " in line:
+        try:
+            addr = line.split(" to ")[-1].split(" ")[0]
+            _update_cec_state("our_physical_addr", addr)
+        except IndexError:
+            pass
+        return True
+    return False
+
+
+def _parse_cec_power(line):
+    """Parse a power status change from a CEC event line."""
+    if "power status changed" in line:
+        if "to 'standby'" in line:
+            _update_cec_state("tv_power_status", "standby")
+        elif "to 'on'" in line:
+            _update_cec_state("tv_power_status", "on")
+        return True
+    return False
+
+
+def _parse_cec_source(line):
+    """Parse a source change from a CEC event line."""
+    is_active = ("source activated" in line and "playback" in line) or (
+        CEC_STATE["our_physical_addr"]
+        and f"sets stream path to physical address {CEC_STATE['our_physical_addr']}"
+        in line
+    )
+    is_inactive = ("source deactivated" in line and "playback" in line) or (
+        "making tv" in line and "the active source" in line
+    )
+
+    if is_active:
+        _update_cec_state("is_active_source", True)
+        return True
+    if is_inactive:
+        _update_cec_state("is_active_source", False)
+        return True
+    return False
+
+
 def cec_listener(cec_stdout):
     """Listens for CEC events from cec-client and updates the global state."""
     last_button = None
@@ -127,44 +170,22 @@ def cec_listener(cec_stdout):
             continue
         logging.info("CEC event: %s", line)
 
-        if "physical address changed" in line and " to " in line:
-            try:
-                addr = line.split(" to ")[-1].split(" ")[0]
-                _update_cec_state("our_physical_addr", addr)
-            except IndexError:
-                pass  # Ignore malformed lines
-
-        elif "key pressed:" in line:
+        if "key pressed:" in line:
             try:
                 button = line.split("key pressed: ")[1].split(" (")[0].strip()
                 if button != last_button:
                     CEC_EVENTS.put(button)
                     last_button = button
             except IndexError:
-                pass  # Ignore malformed lines
-
+                pass
         elif "key released:" in line:
             last_button = None
-
-        elif "source activated" in line and "playback" in line:
-            _update_cec_state("is_active_source", True)
-        elif "source deactivated" in line and "playback" in line:
-            _update_cec_state("is_active_source", False)
-        elif "making tv" in line and "the active source" in line:
-            _update_cec_state("is_active_source", False)
-        elif "power status changed" in line and "to 'standby'" in line:
-            _update_cec_state("tv_power_status", "standby")
-        elif "power status changed" in line and "to 'on'" in line:
-            _update_cec_state("tv_power_status", "on")
-
-        # This is a bit more specific and reliable
-        if CEC_STATE["our_physical_addr"]:
-            path_str = (
-                "sets stream path to physical address "
-                f"{CEC_STATE['our_physical_addr']}"
-            )
-            if path_str in line:
-                _update_cec_state("is_active_source", True)
+        elif _parse_cec_address(line):
+            pass
+        elif _parse_cec_power(line):
+            pass
+        elif _parse_cec_source(line):
+            pass
 
 
 def vlc_listener(vlc_stdout):
@@ -245,18 +266,111 @@ def handle_button_press(button, vlc_proc, playlist):
         vlc_proc.stdin.flush()
 
 
+def _start_cec_client():
+    """Starts the cec-client process and its listener thread."""
+    logging.info("Starting cec-client...")
+    proc = subprocess.Popen(  # pylint: disable=consider-using-with
+        ["cec-client", "-o", "tvbox", "-t", "p"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    thread = threading.Thread(target=cec_listener, args=(proc.stdout,), daemon=True)
+    thread.start()
+    return proc
+
+
+def _start_vlc(playlist):
+    """Starts the VLC process and its listener thread."""
+    logging.info("Starting VLC...")
+    vlc_command = [
+        "vlc",
+        # "--verbose=1",
+        "--fullscreen",
+        "--no-video-title-show",
+        "--loop",
+        "--extraintf",
+        "rc",
+        "--autoscale",
+        "--osd",
+    ] + [str(p) for p in playlist]
+
+    vlc_env = os.environ.copy()
+    vlc_env["DISPLAY"] = ":0"
+    logging.info("Starting VLC with command: %s", " ".join(vlc_command))
+    proc = subprocess.Popen(  # pylint: disable=consider-using-with
+        vlc_command,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+        env=vlc_env,
+    )
+    thread = threading.Thread(target=vlc_listener, args=(proc.stdout,), daemon=True)
+    thread.start()
+    VLC_STATE["playback"] = "playing"
+    VLC_STATE["playlist_index"] = 0
+    return proc
+
+
+def _handle_source_change(vlc_proc, is_active, was_active):
+    """Handle TV source changing between active and inactive."""
+    if is_active and not was_active:
+        if VLC_STATE["playback"] == "system_paused":
+            logging.info("TV became active, resuming playback.")
+            vlc_proc.stdin.write("pause\n")
+            vlc_proc.stdin.flush()
+            VLC_STATE["playback"] = "playing"
+    elif not is_active and was_active:
+        if VLC_STATE["playback"] == "playing":
+            logging.info("TV became inactive, pausing playback.")
+            vlc_proc.stdin.write("pause\n")
+            vlc_proc.stdin.flush()
+            VLC_STATE["playback"] = "system_paused"
+    return is_active
+
+
+def _handle_cec_queue(vlc_proc, playlist, is_active):
+    """Process all pending CEC events from the queue."""
+    while not CEC_EVENTS.empty():
+        button = CEC_EVENTS.get()
+        if is_active:
+            handle_button_press(button, vlc_proc, playlist)
+
+
+def _service_loop(vlc_proc, playlist):
+    """The main service loop that monitors for events."""
+    was_active = True
+    while True:
+        if CEC_STATE["is_active_source"] is None:
+            time.sleep(0.2)
+            continue
+
+        is_active = (
+            CEC_STATE["is_active_source"]
+            and CEC_STATE["tv_power_status"] == "on"
+        )
+
+        was_active = _handle_source_change(vlc_proc, is_active, was_active)
+        _handle_cec_queue(vlc_proc, playlist, is_active)
+
+        time.sleep(0.2)
+
+
 def serve():
     """Runs the main service loop."""
     kill_existing_processes()
     media_dirs = [Path.home() / "Videos"]
     logging.info("Scanning for media files in: %s", [str(d) for d in media_dirs])
 
-    media_files = get_media_files(media_dirs)
-    if not media_files:
+    playlist = get_media_files(media_dirs)
+    if not playlist:
         logging.info("No media files found. Exiting.")
         return
 
-    playlist = sort_files_randomly(media_files)
+    playlist = sort_files_randomly(playlist)
 
     logging.info("Found media files (randomly sorted):")
     for f in playlist:
@@ -267,81 +381,9 @@ def serve():
     cec_proc = None
     vlc_proc = None
     try:
-        cec_proc = subprocess.Popen(  # pylint: disable=consider-using-with
-            ["cec-client", "-o", "tvbox", "-t", "p"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,  # Line buffered
-        )
-        cec_thread = threading.Thread(
-            target=cec_listener, args=(cec_proc.stdout,), daemon=True
-        )
-        cec_thread.start()
-        vlc_command = [
-            "vlc",
-            # "--verbose=1",
-            "--fullscreen",
-            "--no-video-title-show",
-            "--loop",
-            "--extraintf",
-            "rc",
-            "--autoscale",
-            "--osd",
-        ] + [str(p) for p in playlist]
-
-        vlc_env = os.environ.copy()
-        vlc_env["DISPLAY"] = ":0"
-        logging.info("Starting VLC with command: %s", " ".join(vlc_command))
-        vlc_proc = subprocess.Popen(  # pylint: disable=consider-using-with
-            vlc_command,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
-            env=vlc_env,
-        )
-        vlc_thread = threading.Thread(
-            target=vlc_listener, args=(vlc_proc.stdout,), daemon=True
-        )
-        vlc_thread.start()
-
-        VLC_STATE["playback"] = "playing"
-        VLC_STATE["playlist_index"] = 0
-        was_active = True
-        while True:
-            if CEC_STATE["is_active_source"] is None:
-                time.sleep(0.2)
-                continue
-
-            is_active = (
-                CEC_STATE["is_active_source"]
-                and CEC_STATE["tv_power_status"] == "on"
-            )
-
-            if is_active and not was_active:
-                if VLC_STATE["playback"] == "system_paused":
-                    logging.info("TV became active, resuming playback.")
-                    vlc_proc.stdin.write("pause\n")
-                    vlc_proc.stdin.flush()
-                    VLC_STATE["playback"] = "playing"
-            elif not is_active and was_active:
-                if VLC_STATE["playback"] == "playing":
-                    logging.info("TV became inactive, pausing playback.")
-                    vlc_proc.stdin.write("pause\n")
-                    vlc_proc.stdin.flush()
-                    VLC_STATE["playback"] = "system_paused"
-
-            was_active = is_active
-
-            while not CEC_EVENTS.empty():
-                button = CEC_EVENTS.get()
-                if is_active:
-                    handle_button_press(button, vlc_proc, playlist)
-
-            time.sleep(0.2)
-
+        cec_proc = _start_cec_client()
+        vlc_proc = _start_vlc(playlist)
+        _service_loop(vlc_proc, playlist)
     except KeyboardInterrupt:
         logging.info("TV player service stopped by user.")
     finally:
