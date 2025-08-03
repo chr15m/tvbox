@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import hashlib
 import shutil
 import sys
 import time
@@ -25,6 +26,27 @@ def check_dependencies():
         print("Please install them using your package manager.", file=sys.stderr)
         print(f"e.g., sudo apt install {' '.join(missing_packages)}", file=sys.stderr)
         sys.exit(1)
+
+
+VIDEO_EXTENSIONS = {".mp4", ".mkv", ".avi", ".mov"}
+
+
+def get_media_files(media_dirs):
+    """Recursively finds all video files in the given directories."""
+    media_files = []
+    for media_dir in media_dirs:
+        if not media_dir.is_dir():
+            print(f"Warning: Media directory not found: {media_dir}", file=sys.stderr)
+            continue
+        for path in media_dir.rglob("*"):
+            if path.is_file() and path.suffix.lower() in VIDEO_EXTENSIONS:
+                media_files.append(path)
+    return media_files
+
+
+def sort_files_randomly(files):
+    """Sorts files based on the hash of their path for a stable 'random' order."""
+    return sorted(files, key=lambda p: hashlib.sha256(str(p).encode()).hexdigest())
 
 
 def install():
@@ -51,9 +73,24 @@ Comment=Autostart TV show player for Raspberry Pi
 
 def serve():
     """Runs the main service loop."""
-    print("TV player service started. This is a placeholder.")
+    media_dirs = [Path.home() / "Videos"]
+    print(f"Scanning for media files in: {[str(d) for d in media_dirs]}")
+
+    media_files = get_media_files(media_dirs)
+    if not media_files:
+        print("No media files found. Exiting.")
+        return
+
+    playlist = sort_files_randomly(media_files)
+
+    print("Found media files (randomly sorted):")
+    for f in playlist:
+        print(f"  - {f}")
+
+    print("\nStarting TV player service. Press Ctrl+C to stop.")
     try:
         while True:
+            # Main loop will go here
             time.sleep(3600)
     except KeyboardInterrupt:
         print("\nTV player service stopped.")
