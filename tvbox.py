@@ -4,6 +4,7 @@
 
 import argparse
 import hashlib
+import logging
 import os
 import shutil
 import sys
@@ -11,6 +12,23 @@ import time
 from pathlib import Path
 import subprocess
 import threading
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(message)s",
+    stream=sys.stdout,
+)
+
+
+def kill_existing_processes():
+    """Kills any existing vlc or cec-client processes."""
+    logging.info("Killing existing vlc and cec-client processes...")
+    for p_name in ["vlc", "cec-client"]:
+        try:
+            subprocess.run(["pkill", "-f", p_name], check=False)
+        except FileNotFoundError:
+            logging.warning("pkill not found, skipping process cleanup.")
+            return
 
 
 def check_dependencies():
@@ -26,9 +44,9 @@ def check_dependencies():
     missing_packages = sorted(list(set(missing_packages)))
 
     if missing_packages:
-        print("Error: Missing required system dependencies.", file=sys.stderr)
-        print("Please install them using your package manager.", file=sys.stderr)
-        print(f"e.g., sudo apt install {' '.join(missing_packages)}", file=sys.stderr)
+        logging.error("Error: Missing required system dependencies.")
+        logging.error("Please install them using your package manager.")
+        logging.error(f"e.g., sudo apt install {' '.join(missing_packages)}")
         sys.exit(1)
 
 
@@ -40,7 +58,7 @@ def get_media_files(media_dirs):
     media_files = []
     for media_dir in media_dirs:
         if not media_dir.is_dir():
-            print(f"Warning: Media directory not found: {media_dir}", file=sys.stderr)
+            logging.warning(f"Media directory not found: {media_dir}")
             continue
         for path in media_dir.rglob("*"):
             if path.is_file() and path.suffix.lower() in VIDEO_EXTENSIONS:
@@ -71,8 +89,8 @@ Comment=Autostart TV show player for Raspberry Pi
     with open(desktop_file_path, "w", encoding="utf-8") as f:
         f.write(desktop_file_content)
 
-    print(f"Successfully installed. Autostart file created at: {desktop_file_path}")
-    print("The script will now run automatically the next time you log in.")
+    logging.info(f"Successfully installed. Autostart file created at: {desktop_file_path}")
+    logging.info("The script will now run automatically the next time you log in.")
 
 
 CEC_STATE = {
@@ -85,23 +103,17 @@ CEC_STATE = {
 def _update_cec_state(key, value):
     """Updates CEC state and prints a message if it changed."""
     if CEC_STATE.get(key) != value:
-        print(f"CEC state change: {key} = {value}", flush=True)
+        logging.info(f"CEC state change: {key} = {value}")
         CEC_STATE[key] = value
 
 
-def cec_listener():
+def cec_listener(cec_stdout):
     """Listens for CEC events from cec-client and updates the global state."""
-    # We don't use cec-client's exit code, so we can pipe stderr to stdout
-    proc = subprocess.Popen(
-        ["cec-client", "-o", "tvbox", "-t", "p"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        bufsize=1,  # Line buffered
-    )
-
-    for line in iter(proc.stdout.readline, ""):
+    for line in iter(cec_stdout.readline, ""):
         line = line.strip().lower()
+        if not line:
+            continue
+        logging.info(f"CEC event: {line}")
 
         if "physical address changed" in line and " to " in line:
             try:
@@ -133,27 +145,37 @@ def cec_listener():
 
 def serve():
     """Runs the main service loop."""
+    kill_existing_processes()
     media_dirs = [Path.home() / "Videos"]
-    print(f"Scanning for media files in: {[str(d) for d in media_dirs]}")
+    logging.info(f"Scanning for media files in: {[str(d) for d in media_dirs]}")
 
     media_files = get_media_files(media_dirs)
     if not media_files:
-        print("No media files found. Exiting.")
+        logging.info("No media files found. Exiting.")
         return
 
     playlist = sort_files_randomly(media_files)
 
-    print("Found media files (randomly sorted):")
+    logging.info("Found media files (randomly sorted):")
     for f in playlist:
-        print(f"  - {f}")
+        logging.info(f"  - {f}")
 
-    print("\nStarting TV player service. Press Ctrl+C to stop.")
+    logging.info("Starting TV player service. Press Ctrl+C to stop.")
 
-    cec_thread = threading.Thread(target=cec_listener, daemon=True)
-    cec_thread.start()
-
+    cec_proc = None
     vlc_proc = None
     try:
+        cec_proc = subprocess.Popen(
+            ["cec-client", "-o", "tvbox", "-t", "p"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,  # Line buffered
+        )
+        cec_thread = threading.Thread(
+            target=cec_listener, args=(cec_proc.stdout,), daemon=True
+        )
+        cec_thread.start()
         vlc_command = [
             "vlc",
             "--fullscreen",
@@ -161,10 +183,13 @@ def serve():
             "--loop",
             "--extraintf",
             "rc",
+            "--no-autoscale",
+            "--start-paused",
         ] + [str(p) for p in playlist]
 
         vlc_env = os.environ.copy()
         vlc_env["DISPLAY"] = ":0"
+        logging.info(f"Starting VLC with command: {' '.join(vlc_command)}")
         vlc_proc = subprocess.Popen(
             vlc_command,
             stdin=subprocess.PIPE,
@@ -172,12 +197,6 @@ def serve():
             stderr=subprocess.DEVNULL,
             env=vlc_env,
         )
-
-        # Give VLC a moment to start and then pause it immediately.
-        time.sleep(2)
-        print("Pausing VLC initially.")
-        vlc_proc.stdin.write(b"pause\n")
-        vlc_proc.stdin.flush()
 
         was_active = False
         while True:
@@ -187,11 +206,11 @@ def serve():
             )
 
             if is_active and not was_active:
-                print("TV became active, resuming playback.")
+                logging.info("TV became active, resuming playback.")
                 vlc_proc.stdin.write(b"play\n")
                 vlc_proc.stdin.flush()
             elif not is_active and was_active:
-                print("TV became inactive, pausing playback.")
+                logging.info("TV became inactive, pausing playback.")
                 vlc_proc.stdin.write(b"pause\n")
                 vlc_proc.stdin.flush()
 
@@ -199,12 +218,18 @@ def serve():
             time.sleep(0.2)
 
     except KeyboardInterrupt:
-        print("\nTV player service stopped.")
+        logging.info("TV player service stopped by user.")
     finally:
         if vlc_proc:
-            print("Terminating VLC.")
+            logging.info("Terminating VLC process.")
             vlc_proc.terminate()
             vlc_proc.wait()
+            logging.info("VLC process terminated.")
+        if cec_proc:
+            logging.info("Terminating cec-client process.")
+            cec_proc.terminate()
+            cec_proc.wait()
+            logging.info("cec-client process terminated.")
 
 
 def main():
