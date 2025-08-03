@@ -39,6 +39,7 @@ def check_dependencies():
         "vlc": "vlc",
         "cec-client": "cec-utils",
         "xdotool": "xdotool",
+        "amixer": "alsa-utils",
     }
     missing_packages = []
 
@@ -222,7 +223,7 @@ def _keep_osd_alive_worker():
     for i in range(3):
         show_vlc_osd()
         if i < 2:  # Don't sleep after the last move
-            time.sleep(1)
+            time.sleep(0.9)
 
 
 def handle_button_press(button, vlc_proc, playlist):
@@ -253,6 +254,7 @@ def handle_button_press(button, vlc_proc, playlist):
             playlist[VLC_STATE["playlist_index"]].name,
         )
     elif button in ("select", "ok"):
+        threading.Thread(target=_keep_osd_alive_worker, daemon=True).start()
         if VLC_STATE["playback"] == "playing":
             VLC_STATE["playback"] = "user_paused"
             command = "pause\n"
@@ -359,9 +361,46 @@ def _service_loop(vlc_proc, playlist):
         time.sleep(0.2)
 
 
+def get_hdmi_card_number():
+    """Finds the sound card number for an HDMI device."""
+    try:
+        with open("/proc/asound/cards", "r", encoding="utf-8") as f:
+            for line in f:
+                if "hdmi" in line.lower():
+                    card_num = line.strip().split()[0]
+                    logging.info("Found HDMI audio on card %s.", card_num)
+                    return card_num
+    except FileNotFoundError:
+        logging.warning("/proc/asound/cards not found. Cannot find HDMI card.")
+    except IndexError:
+        logging.warning("Could not parse /proc/asound/cards. Cannot find HDMI card.")
+    return None
+
+
+def set_hdmi_audio():
+    """Sets the audio output to HDMI."""
+    logging.info("Setting audio output to HDMI.")
+    card = get_hdmi_card_number()
+    if not card:
+        logging.warning("No HDMI card found. Skipping audio setup.")
+        return
+
+    try:
+        subprocess.run(
+            ["amixer", "-c", card, "cset", "numid=3", "2"],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        logging.info("Successfully set audio to HDMI on card %s.", card)
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        logging.warning("Could not set audio output to HDMI using amixer.")
+
+
 def serve():
     """Runs the main service loop."""
     kill_existing_processes()
+    set_hdmi_audio()
     media_dirs = [Path.home() / "Videos"]
     logging.info("Scanning for media files in: %s", [str(d) for d in media_dirs])
 
