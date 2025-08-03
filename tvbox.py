@@ -15,6 +15,11 @@ from pathlib import Path
 import subprocess
 import threading
 
+
+class RestartScriptException(Exception):
+    """Custom exception to signal a script restart."""
+
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(message)s",
@@ -261,6 +266,8 @@ def handle_button_press(button, vlc_proc, playlist):
         elif VLC_STATE["playback"] == "user_paused":
             VLC_STATE["playback"] = "playing"
             command = "play\n"
+    elif button == "exit":
+        raise RestartScriptException()
 
     if command:
         logging.info("Sending VLC command: %s", command.strip())
@@ -419,12 +426,16 @@ def serve():
 
     cec_proc = None
     vlc_proc = None
+    should_restart = False
     try:
         cec_proc = _start_cec_client()
         vlc_proc = _start_vlc(playlist)
         _service_loop(vlc_proc, playlist)
     except KeyboardInterrupt:
         logging.info("TV player service stopped by user.")
+    except RestartScriptException:
+        logging.info("Restarting script on user request (exit button).")
+        should_restart = True
     finally:
         if vlc_proc:
             logging.info("Terminating VLC process.")
@@ -436,6 +447,10 @@ def serve():
             cec_proc.terminate()
             cec_proc.wait()
             logging.info("cec-client process terminated.")
+
+    if should_restart:
+        time.sleep(1)  # A small delay before restarting
+        os.execv(sys.executable, [sys.executable] + sys.argv)
 
 
 def main():
