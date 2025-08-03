@@ -244,12 +244,13 @@ def serve():
         cec_thread.start()
         vlc_command = [
             "vlc",
+            # "--verbose=1",
             "--fullscreen",
             "--no-video-title-show",
             "--loop",
             "--extraintf",
             "rc",
-            "--no-autoscale",
+            "--autoscale",
             "--osd",
         ] + [str(p) for p in playlist]
 
