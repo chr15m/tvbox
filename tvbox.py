@@ -39,7 +39,6 @@ def check_dependencies():
         "vlc": "vlc",
         "cec-client": "cec-utils",
         "xdotool": "xdotool",
-        "xdpyinfo": "x11-utils",
     }
     missing_packages = []
 
@@ -176,31 +175,13 @@ def vlc_listener(vlc_stdout):
             logging.info("VLC: %s", line)
 
 
-def get_screen_resolution():
-    """Gets screen resolution using xdpyinfo."""
-    try:
-        env = os.environ.copy()
-        env["DISPLAY"] = ":0"
-        result = subprocess.run(
-            ["xdpyinfo"], env=env, check=True, capture_output=True, text=True
-        )
-        for line in result.stdout.splitlines():
-            if "dimensions:" in line.strip():
-                return line.strip().split()[1]  # e.g., 1920x1080
-    except (subprocess.CalledProcessError, FileNotFoundError, IndexError):
-        logging.warning("Could not get screen resolution. Falling back to 1920x1080.")
-    return "1920x1080"
-
-
 def show_vlc_osd():
-    """Briefly shows the VLC OSD by moving the mouse to the center of the screen."""
+    """Briefly shows the VLC OSD by moving the mouse to a random position."""
     logging.info("Showing VLC OSD by moving mouse.")
     try:
-        resolution = get_screen_resolution()
-        width, height = map(int, resolution.split("x"))
-        center_x, center_y = width // 2, height // 2
-        rand_x = center_x + random.randint(-50, 50)
-        rand_y = center_y + random.randint(-50, 50)
+        # Move mouse to a random position in a 100x100 box near the top-left
+        rand_x = random.randint(50, 150)
+        rand_y = random.randint(50, 150)
 
         env = os.environ.copy()
         env["DISPLAY"] = ":0"
@@ -215,15 +196,23 @@ def show_vlc_osd():
         logging.warning("Could not show VLC OSD using xdotool: %s", e)
 
 
+def _keep_osd_alive_worker():
+    """Waits and moves the mouse to keep the OSD visible."""
+    for i in range(3):
+        show_vlc_osd()
+        if i < 2:  # Don't sleep after the last move
+            time.sleep(1)
+
+
 def handle_button_press(button, vlc_proc, playlist):
     """Sends a command to VLC based on the button pressed."""
     logging.info("Handling button press: %s", button)
     command = None
     if button in ("right", "fast forward"):
-        show_vlc_osd()
+        threading.Thread(target=_keep_osd_alive_worker, daemon=True).start()
         command = "seek +10\n"
     elif button in ("left", "rewind"):
-        show_vlc_osd()
+        threading.Thread(target=_keep_osd_alive_worker, daemon=True).start()
         command = "seek -10\n"
     elif button in ("down", "channel down"):
         command = "next\nplay\n"
