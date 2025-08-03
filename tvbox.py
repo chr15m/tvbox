@@ -104,7 +104,7 @@ def main():
         description="A script to play TV shows on a Raspberry Pi."
     )
     parser.add_argument(
-        '--init',
+        '--install',
         action='store_true',
         help='Install the script to run at desktop startup.'
     )
