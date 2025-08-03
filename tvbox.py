@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 
+"Oldschool random TV show playback."
+
 import argparse
-import os
 import hashlib
 import shutil
 import sys
@@ -64,7 +65,7 @@ Exec={sys.executable} {script_path} --serve
 Comment=Autostart TV show player for Raspberry Pi
 """
 
-    with open(desktop_file_path, "w") as f:
+    with open(desktop_file_path, "w", encoding="utf-8") as f:
         f.write(desktop_file_content)
 
     print(f"Successfully installed. Autostart file created at: {desktop_file_path}")
