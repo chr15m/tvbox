@@ -83,8 +83,8 @@ Sun  3 Aug 13:27:39 AWST 2025: Device is no longer the active input
 
 What we ultimately want:
 
-- [ ] A small shell or Python script.
-- [ ] Configured to run at boot as the `pi` user when X is started or @reboot in cron.
+- [x] A small shell or Python script.
+- [x] Configured to run at boot as the `pi` user when X is started or @reboot in cron.
 - [ ] Reads pre-configured media dirs and gets a list of all media (mp4, mkv, etc.) files recursively.
 - [ ] Updates that list if the folders are modified.
 - [ ] The script should use VLC for fullscreen playback of shows.
