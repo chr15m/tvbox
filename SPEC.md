@@ -85,6 +85,7 @@ What we ultimately want:
 
 - [x] A small shell or Python script.
 - [x] Configured to run at boot as the `pi` user when X is started or @reboot in cron.
+- [x] Check dependencies and warn user if not installed.
 - [ ] Reads pre-configured media dirs and gets a list of all media (mp4, mkv, etc.) files recursively.
 - [ ] Updates that list if the folders are modified.
 - [ ] The script should use VLC for fullscreen playback of shows.

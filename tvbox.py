@@ -2,9 +2,29 @@
 
 import argparse
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
+
+
+def check_dependencies():
+    """Checks for required system dependencies."""
+    dependencies = {"vlc": "vlc", "cec-client": "cec-utils"}
+    missing_packages = []
+
+    for cmd, package in dependencies.items():
+        if not shutil.which(cmd):
+            missing_packages.append(package)
+
+    # remove duplicates
+    missing_packages = sorted(list(set(missing_packages)))
+
+    if missing_packages:
+        print("Error: Missing required system dependencies.", file=sys.stderr)
+        print("Please install them using your package manager.", file=sys.stderr)
+        print(f"e.g., sudo apt install {' '.join(missing_packages)}", file=sys.stderr)
+        sys.exit(1)
 
 
 def install():
@@ -41,6 +61,7 @@ def serve():
 
 def main():
     """Parses arguments and runs the correct function."""
+    check_dependencies()
     parser = argparse.ArgumentParser(
         description="A script to play TV shows on a Raspberry Pi."
     )
